@@ -1,0 +1,31 @@
+seed: 42
+
+data:
+  segments_npz: "dataset/processed/diffusion_segments_T512.npz"
+  split: "train"
+  T: 256
+  batch_size: 128
+
+model:
+  base_channels: 128
+  levels: 3
+  dropout: 0.05
+
+diffusion:
+  steps: 1000
+  beta_start: 0.0001
+  beta_end: 0.02
+
+train:
+  output_dir: "outputs/diffusion"
+  epochs: 10
+  learning_rate: 0.0002
+  weight_decay: 0.0
+  grad_clip: 1.0
+  ema_decay: 0.999
+  log_every: 10
+  save_every_epochs: 1
+
+eval:
+  num_batches: 10
+  stall_speed_thresh: 0.0005

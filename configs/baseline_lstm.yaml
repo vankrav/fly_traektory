@@ -1,0 +1,26 @@
+seed: 42
+
+data:
+  processed_dataset: "dataset/processed/fruitfly_trajectories.npz"
+  train_ratio: 0.8
+  val_ratio: 0.1
+  history_len: 25
+  max_train_windows: 250000
+  max_val_windows: 30000
+
+model:
+  hidden_size: 128
+  num_layers: 2
+  dropout: 0.1
+
+train:
+  output_dir: "outputs/baseline_lstm"
+  epochs: 20
+  batch_size: 256
+  learning_rate: 0.001
+  weight_decay: 0.00001
+  early_stopping_patience: 5
+
+eval:
+  rollout_steps: 20
+  max_rollout_trajectories: 30
