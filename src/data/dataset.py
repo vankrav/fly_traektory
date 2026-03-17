@@ -91,21 +91,49 @@ class NextStepTrajectoryDataset(Dataset):
         history_len: int,
         norm_stats: NormalizationStats,
         max_windows: int | None = None,
+        window_stride: int = 1,
+        exclude_tail_ratio: float = 0.0,
+        speed_balance_alpha: float = 0.0,
+        speed_epsilon: float = 1e-4,
+        seed: int = 42,
     ) -> None:
         self.trajectories = trajectories
         self.trajectory_indices = trajectory_indices
         self.history_len = history_len
         self.norm = norm_stats
         self.samples: list[tuple[int, int]] = []
+        sample_speeds: list[float] = []
+        rng = np.random.default_rng(seed)
+        window_stride = max(1, int(window_stride))
+        exclude_tail_ratio = float(np.clip(exclude_tail_ratio, 0.0, 0.95))
+        speed_balance_alpha = float(max(0.0, speed_balance_alpha))
+        speed_epsilon = float(max(1e-8, speed_epsilon))
 
         for traj_idx in trajectory_indices:
             traj = trajectories[int(traj_idx)]
             length = len(traj)
             if length <= history_len:
                 continue
-            for start in range(0, length - history_len):
+            tail_cut = length - int(np.floor(length * exclude_tail_ratio))
+            max_start_exclusive = min(length - history_len, tail_cut - history_len)
+            if max_start_exclusive <= 0:
+                continue
+            for start in range(0, max_start_exclusive, window_stride):
                 self.samples.append((int(traj_idx), start))
+                target = traj[start + history_len]
+                prev = traj[start + history_len - 1]
+                sample_speeds.append(float(np.linalg.norm(target - prev)))
 
+        if len(self.samples) > 1:
+            uniform_perm = rng.permutation(len(self.samples))
+            self.samples = [self.samples[int(i)] for i in uniform_perm]
+            sample_speeds = [sample_speeds[int(i)] for i in uniform_perm]
+        if speed_balance_alpha > 0.0 and len(self.samples) > 1:
+            speeds = np.asarray(sample_speeds, dtype=np.float64)
+            weights = (speeds + speed_epsilon) ** speed_balance_alpha
+            prob = weights / np.sum(weights)
+            perm = rng.choice(len(self.samples), size=len(self.samples), replace=False, p=prob)
+            self.samples = [self.samples[int(i)] for i in perm]
         if max_windows is not None and len(self.samples) > max_windows:
             self.samples = self.samples[:max_windows]
 
@@ -118,13 +146,17 @@ class NextStepTrajectoryDataset(Dataset):
 
         history = traj[start : start + self.history_len]
         target = traj[start + self.history_len]
+        prev = traj[start + self.history_len - 1]
 
         history_norm = (history - self.norm.mean) / self.norm.std
         target_norm = (target - self.norm.mean) / self.norm.std
+        prev_norm = (prev - self.norm.mean) / self.norm.std
+        target_delta = target - prev
 
         return {
             "history": torch.tensor(history_norm, dtype=torch.float32),
             "target": torch.tensor(target_norm, dtype=torch.float32),
+            "target_delta": torch.tensor(target_delta, dtype=torch.float32),
             "traj_idx": torch.tensor(traj_idx, dtype=torch.long),
             "start": torch.tensor(start, dtype=torch.long),
         }

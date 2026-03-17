@@ -4,7 +4,11 @@ data:
   processed_dataset: "dataset/processed/fruitfly_trajectories.npz"
   train_ratio: 0.8
   val_ratio: 0.1
-  history_len: 25
+  history_len: 16
+  window_stride: 2
+  exclude_tail_ratio: 0.15
+  speed_balance_alpha: 0.35
+  speed_epsilon: 0.0001
   max_train_windows: 250000
   max_val_windows: 30000
 
@@ -12,6 +16,7 @@ model:
   hidden_size: 128
   num_layers: 2
   dropout: 0.1
+  predict_delta: true
 
 train:
   output_dir: "outputs/baseline_lstm"
@@ -20,7 +25,14 @@ train:
   learning_rate: 0.001
   weight_decay: 0.00001
   early_stopping_patience: 5
+  loss_pos_weight: 1.0
+  loss_vel_weight: 0.5
+  loss_speed_weight: 0.08
+  min_speed_threshold_norm: 0.02
+  stall_score_weight: 0.25
 
 eval:
   rollout_steps: 20
   max_rollout_trajectories: 30
+  random_starts_per_traj: 4
+  stall_speed_thresh: 0.0005

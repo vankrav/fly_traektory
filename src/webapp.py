@@ -28,6 +28,7 @@ def rollout_with_soft_walls(
     anti_stall_window: int,
     anti_stall_min_displacement: float,
     anti_stall_kick_scale: float,
+    predict_delta: bool,
 ) -> np.ndarray:
     history = seed_history_xyz.copy()
     full_track = [p.copy() for p in history]
@@ -39,7 +40,11 @@ def rollout_with_soft_walls(
         for _ in range(steps):
             hist_norm = (history - norm_mean) / norm_std
             inp = torch.tensor(hist_norm[None, ...], dtype=torch.float32, device=device)
-            next_norm = model(inp).cpu().numpy()[0]
+            out_norm = model(inp).cpu().numpy()[0]
+            if predict_delta:
+                next_norm = hist_norm[-1] + out_norm
+            else:
+                next_norm = out_norm
             next_xyz = next_norm * norm_std + norm_mean
             delta_model = next_xyz - history[-1]
 
@@ -67,13 +72,18 @@ def rollout_with_soft_walls(
             if anti_stall_window > 1 and len(full_track) >= anti_stall_window:
                 ref = full_track[-anti_stall_window]
                 drift = float(np.linalg.norm(next_xyz - ref))
-                if drift < anti_stall_min_displacement:
-                    kick = rng.normal(
-                        0.0,
-                        np.maximum(local_std * anti_stall_kick_scale, 0.001),
-                        size=3,
-                    ).astype(np.float32)
-                    next_xyz = next_xyz + kick
+                if drift < anti_stall_min_displacement and anti_stall_kick_scale > 0.0:
+                    recent_track = np.asarray(full_track[-anti_stall_window:], dtype=np.float32)
+                    if len(recent_track) >= 2:
+                        drift_dir = np.mean(recent_track[1:] - recent_track[:-1], axis=0).astype(np.float32)
+                    else:
+                        drift_dir = delta_model.astype(np.float32)
+                    norm_dir = float(np.linalg.norm(drift_dir))
+                    if norm_dir > 1e-8:
+                        step_scale = max(0.001, 0.01 * anti_stall_kick_scale)
+                        next_xyz = next_xyz + (drift_dir * (step_scale / norm_dir))
+                    else:
+                        next_xyz = next_xyz + np.array([0.001 * anti_stall_kick_scale, 0.0, 0.0], dtype=np.float32)
 
             generated.append(next_xyz.copy())
             full_track.append(next_xyz.copy())
@@ -143,7 +153,7 @@ def make_figure(
 
 
 @st.cache_resource
-def load_model(checkpoint_path: str) -> tuple[torch.nn.Module, np.ndarray, np.ndarray, int]:
+def load_model(checkpoint_path: str) -> tuple[torch.nn.Module, np.ndarray, np.ndarray, int, bool]:
     checkpoint = torch.load(checkpoint_path, map_location="cpu")
     model_cfg = checkpoint["model_config"]
     model = LSTMTrajectoryPredictor(
@@ -157,7 +167,8 @@ def load_model(checkpoint_path: str) -> tuple[torch.nn.Module, np.ndarray, np.nd
     norm_mean = np.asarray(checkpoint["norm_mean"], dtype=np.float32)
     norm_std = np.asarray(checkpoint["norm_std"], dtype=np.float32)
     history_len = int(checkpoint["history_len"])
-    return model, norm_mean, norm_std, history_len
+    predict_delta = bool(model_cfg.get("predict_delta", False))
+    return model, norm_mean, norm_std, history_len, predict_delta
 
 
 @st.cache_data
@@ -280,7 +291,7 @@ def main() -> None:
             "Мин. смещение за окно",
             0.0,
             0.05,
-            0.01,
+            0.0,
             0.001,
             help="Если смещение меньше этого порога — добавим “пинок” (kick), чтобы выйти из залипания.",
         )
@@ -288,12 +299,12 @@ def main() -> None:
             "Kick scale (сила пинка)",
             0.0,
             2.0,
-            0.7,
+            0.0,
             0.01,
             help="Насколько сильным будет добавочный импульс, когда сработало anti‑stall.",
         )
 
-    model, norm_mean, norm_std, history_len = load_model(checkpoint_path)
+    model, norm_mean, norm_std, history_len, predict_delta = load_model(checkpoint_path)
     trajectories, all_xyz, candidate_indices = load_data(processed_dataset, splits_path)
 
     default_min = all_xyz.min(axis=0)
@@ -364,6 +375,7 @@ def main() -> None:
                 anti_stall_window=int(anti_stall_window),
                 anti_stall_min_displacement=float(anti_stall_min_disp),
                 anti_stall_kick_scale=float(anti_stall_kick),
+                predict_delta=predict_delta,
             )
             if apply_shift:
                 desired_start = np.array([x0, y0, z0], dtype=np.float32)
